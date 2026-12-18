@@ -1,7 +1,8 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -176,5 +177,41 @@ describe('formatText', () => {
     expect(formatText(results)).toBe(
       '✖ [no-lerna] lerna.json\n    lerna.json found. Remove it; Nx runs tasks and Changesets handles versions.\n\ndoctor: 1 error(s), 0 warning(s)',
     );
+  });
+});
+
+describe('built CLI', () => {
+  const packageRoot = fileURLToPath(new URL('..', import.meta.url));
+  const cli = join(packageRoot, 'dist/cli.js');
+  const run = (...args: string[]) => spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8' });
+
+  it('reports clean and drifting repositories with distinct exit codes', () => {
+    expect(run(repo(clean)).status).toBe(0);
+    expect(run(repo({ ...clean, 'lerna.json': {} })).status).toBe(1);
+  });
+
+  it('reports bad usage and unwritable SARIF as operational errors', () => {
+    const bad = run('--unknown');
+    expect(bad.status).toBe(2);
+    expect(bad.stderr.trim().split('\n')).toHaveLength(1);
+    const unwritable = run(repo(clean), '--sarif', join(tmpdir(), 'missing-doctor-dir', 'out.sarif'));
+    expect(unwritable.status).toBe(2);
+    expect(unwritable.stderr.trim().split('\n')).toHaveLength(1);
+  });
+
+  it('writes SARIF 2.1.0', () => {
+    const root = repo(clean);
+    const file = join(root, 'report.sarif');
+    expect(run(root, '--sarif', file).status).toBe(0);
+    expect(JSON.parse(readFileSync(file, 'utf8')).version).toBe('2.1.0');
+  });
+
+  it('builds every entry named by the package manifest', () => {
+    const manifest = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8'));
+    for (const path of [manifest.bin['standards-doctor'], manifest.exports['.'].types, manifest.exports['.'].default, manifest.exports['./package.json']]) {
+      expect(() => readFileSync(join(packageRoot, path))).not.toThrow();
+    }
+    expect(readFileSync(cli, 'utf8').startsWith('#!/usr/bin/env node\n')).toBe(true);
+    expect(statSync(cli).mode & 0o111).not.toBe(0);
   });
 });

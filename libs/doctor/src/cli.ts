@@ -12,9 +12,19 @@ Options:
   --sarif <file>  Also write the findings as SARIF 2.1.0 to <file>.
   -h, --help      Show this help.
 
-Exits 1 when any finding is an error, 2 when the repo can't be read.`;
+Exits 1 when any finding is an error, 2 on invalid usage or an operational error.`;
 
 function main(): number {
+  try {
+    return run();
+  } catch (error) {
+    console.error(`doctor: ${error instanceof Error ? error.message.replace(/\s*\n\s*/g, ' ') : String(error)}`);
+    return 2;
+  }
+}
+
+/** Runs the command; failures are reported by the CLI boundary. */
+function run(): number {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: { sarif: { type: 'string' }, help: { type: 'boolean', short: 'h' } },
@@ -27,13 +37,7 @@ function main(): number {
     console.error(usage);
     return 2;
   }
-  let report;
-  try {
-    report = runDoctor(positionals[0] ?? process.cwd());
-  } catch (error) {
-    console.error(`doctor: ${error instanceof Error ? error.message : String(error)}`);
-    return 2;
-  }
+  const report = runDoctor(positionals[0] ?? process.cwd());
   console.log(formatText(report.results));
   if (values.sarif !== undefined) {
     writeFileSync(values.sarif, `${JSON.stringify(report.log, null, 2)}\n`);

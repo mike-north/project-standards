@@ -24,7 +24,7 @@
   "scripts": {
     "build": "tsdown",
     "typecheck": "tsc -b",
-    "test": "pnpm test:unit",
+    "test": "pnpm build && pnpm test:unit",
     "test:unit": "vitest run"
   },
   "dependencies": {

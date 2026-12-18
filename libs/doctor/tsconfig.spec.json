@@ -4,7 +4,8 @@
     "rootDir": ".",
     "outDir": "out-tsc/spec",
     "tsBuildInfoFile": "out-tsc/spec.tsbuildinfo",
-    "isolatedDeclarations": false
+    "isolatedDeclarations": false,
+    "paths": { "@mike-north/standards-doctor": ["./src/index.ts"] }
   },
   "include": ["tests"],
   "exclude": ["tests/fixtures"],
