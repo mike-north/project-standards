@@ -49,6 +49,10 @@ export interface Workspace {
 const isObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
+/** A leading negative extglob selects packages; only a bare leading bang excludes them. */
+export const isExclusion = (pattern: string): boolean =>
+  pattern.startsWith('!') && !pattern.startsWith('!(');
+
 /** Reject unusable shapes at the file boundary so checks never inspect fabricated defaults. */
 function readManifest(file: string): Manifest {
   let value: unknown;
@@ -98,7 +102,7 @@ function readManifest(file: string): Manifest {
 
 /** Keep all matching within the checked repository, including normalized parent segments. */
 function normalizePattern(pattern: string): string {
-  const normalized = posix.normalize(pattern.replaceAll('\\', '/'));
+  const normalized = posix.normalize(pattern).replace(/\/$/, '') || '.';
   if (isAbsolute(normalized) || /(?:^|[/{,])\.\.(?:$|[/},])/.test(normalized)) {
     throw new Error(`pnpm-workspace.yaml: pattern outside repo: ${pattern}`);
   }
@@ -118,7 +122,7 @@ export function loadWorkspace(root: string): Workspace {
   let parsed: unknown = {};
   if (hasPnpmWorkspace) {
     try {
-      parsed = parseYaml(readFileSync(workspaceFile, 'utf8')) ?? {};
+      parsed = parseYaml(readFileSync(workspaceFile, 'utf8'), { merge: true }) ?? {};
     } catch (error) {
       throw new Error(
         `${workspaceFile}: ${error instanceof Error ? error.message : String(error)}`,
@@ -134,8 +138,12 @@ export function loadWorkspace(root: string): Workspace {
     throw new Error(`${workspaceFile}: invalid packages`);
   }
   const workspaceGlobs: string[] = rawGlobs ?? [];
+  for (const [index, glob] of workspaceGlobs.entries()) {
+    if (glob.trim() === '') throw new Error(`${workspaceFile}: empty packages[${index}]`);
+    if (glob.includes('\\')) throw new Error(`${workspaceFile}: unsupported pattern: ${glob}`);
+  }
   const negatives = workspaceGlobs
-    .filter((g) => g.startsWith('!'))
+    .filter(isExclusion)
     .map((g) => normalizePattern(g.slice(1)));
   const manifestPattern = (g: string): string =>
     `${g === '.' ? '' : `${g}/`}{package.json,package.json5,package.yaml}`;
@@ -147,7 +155,7 @@ export function loadWorkspace(root: string): Workspace {
   const globPackages: Record<string, string[]> = Object.create(null) as Record<string, string[]>;
   const all = new Set<string>();
   const physicalRoot = realpathSync(root);
-  for (const glob of workspaceGlobs.filter((g) => !g.startsWith('!'))) {
+  for (const glob of workspaceGlobs.filter((g) => !isExclusion(g))) {
     const pattern = normalizePattern(glob);
     const files = globSync(manifestPattern(pattern), {
       cwd: root,

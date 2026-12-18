@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { join, posix } from 'node:path';
 
 import type { Check, Finding } from '../check.js';
+import { isExclusion } from '../workspace.js';
 
 /** The repo is a pnpm monorepo. */
 export const pnpmWorkspace: Check = {
@@ -53,10 +54,10 @@ export const workspaceFolders: Check = {
   level: 'error',
   run: (ws) =>
     ws.workspaceGlobs
-      .filter((glob) => !glob.startsWith('!'))
+      .filter((glob) => !isExclusion(glob))
       .filter((glob) => {
         const normalized = posix.normalize(glob);
-        if (normalized === '.') return false;
+        if (normalized === '.' || normalized === './') return false;
         const selected = ws.globPackages[glob] ?? [];
         if (selected.length > 0) {
           return selected.some((dir) => !allowedFolders.has(dir.split('/')[0] ?? ''));

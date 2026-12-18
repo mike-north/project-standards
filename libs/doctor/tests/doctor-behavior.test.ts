@@ -41,12 +41,14 @@ const member = (dir: string): Record<string, object | string> => ({
 /** pnpm includes the root implicitly; compare only child package identities. */
 function pnpmMembers(root: string): string[] {
   const pnpm = spawnSync('pnpm', ['-r', 'list', '--depth', '-1', '--json'], {
-    cwd: root, encoding: 'utf8',
+    cwd: root,
+    encoding: 'utf8',
   });
   expect(pnpm.status, pnpm.stderr).toBe(0);
   return JSON.parse(pnpm.stdout)
     .map((p: { path: string }) => relative(realpathSync(root), p.path).replaceAll('\\', '/'))
-    .filter(Boolean).sort();
+    .filter(Boolean)
+    .sort();
 }
 
 describe('workspace discovery', () => {
@@ -88,6 +90,44 @@ describe('workspace discovery', () => {
         '(a package with no tests yet gets an empty tests/ with a .gitkeep).',
     ]);
   });
+  it('treats a leading negative extglob as a positive pattern', () => {
+    const root = fixture(['!(tools)/*'], {
+      'libs/a/package.json': { name: 'a' },
+      'tools/s/package.json': { name: 's' },
+    });
+    expect(pnpmMembers(root)).toEqual(['libs/a']);
+    expect(loadWorkspace(root).packages.map((p) => p.dir)).toEqual(['libs/a']);
+    expect(runDoctor(root).results.map((r) => r.ruleId)).toEqual([
+      'package-layout',
+      'package-layout',
+    ]);
+  });
+  it('checks the folder of packages selected by a leading negative extglob', () => {
+    const root = fixture(['!(libs)/*'], member('tools/a'));
+    expect(pnpmMembers(root)).toEqual(['tools/a']);
+    expect(runDoctor(root).results.map((r) => r.ruleId)).toEqual(['workspace-folders']);
+  });
+  it('loads a merged package list', () => {
+    const root = fixture([], {
+      'pnpm-workspace.yaml': 'defaults: &workspace\n  packages: [libs/*]\n<<: *workspace\n',
+      'libs/a/package.json': { name: 'a' },
+    });
+    expect(pnpmMembers(root)).toEqual(['libs/a']);
+    expect(loadWorkspace(root).packages.map((p) => p.dir)).toEqual(['libs/a']);
+    expect(runDoctor(root).results.map((r) => r.ruleId)).toEqual([
+      'package-layout',
+      'package-layout',
+    ]);
+  });
+  it('treats both root spellings equally', () => {
+    const dot = fixture(['.', 'libs/*/'], member('libs/a'));
+    const slash = fixture(['./', 'libs/*/'], member('libs/a'));
+    expect(pnpmMembers(dot)).toEqual(['libs/a']);
+    expect(pnpmMembers(slash)).toEqual(['libs/a']);
+    expect(loadWorkspace(slash).packages.map((p) => p.dir)).toEqual(['libs/a']);
+    expect(runDoctor(dot).results).toEqual([]);
+    expect(runDoctor(slash).results).toEqual([]);
+  });
   it.each(['package.json5', 'package.yaml'])('rejects selected %s', (name) => {
     const root = fixture(['libs/*'], { [`libs/a/${name}`]: '{}' });
     expect(pnpmMembers(root)).toEqual(['libs/a']);
@@ -116,6 +156,28 @@ describe('workspace discovery', () => {
 });
 
 describe('input validation', () => {
+  it.each(['libs/\\[tenant\\]', 'libs\\*'])('refuses backslash pattern %s', (pattern) => {
+    const root = fixture([pattern], { 'libs/a/package.json': { name: 'a' } });
+    const cli = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
+    const proc = spawnSync(process.execPath, [cli, root], { encoding: 'utf8' });
+    expect(proc.status).toBe(2);
+    expect(proc.stderr).toContain('pnpm-workspace.yaml');
+    expect(proc.stderr).toContain(pattern);
+  });
+  it.each(['', '   '])('rejects blank pattern %j by index', (pattern) => {
+    const root = fixture(['libs/*', pattern]);
+    const cli = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
+    const proc = spawnSync(process.execPath, [cli, root], { encoding: 'utf8' });
+    expect(proc.status).toBe(2);
+    expect(proc.stderr).toContain('pnpm-workspace.yaml');
+    expect(proc.stderr).toContain('packages[1]');
+  });
+  it('accepts an empty package list', () => {
+    const root = fixture([]);
+    expect(pnpmMembers(root)).toEqual([]);
+    expect(loadWorkspace(root).packages).toEqual([]);
+    expect(runDoctor(root).results).toEqual([]);
+  });
   it.each([
     ['package.json', '[]', 'package.json'],
     ['package.json', { standards: 'bad' }, 'standards'],
@@ -192,11 +254,38 @@ describe('reported drift', () => {
     });
     expect(runDoctor(root).results).toEqual([]);
   });
+  it('does not apply a child opt-out to root tsup drift', () => {
+    const root = fixture(['libs/*'], {
+      'package.json': {
+        name: 'root',
+        packageManager: 'pnpm@10.28.0',
+        devDependencies: { tsup: '8' },
+        standards: { optOuts: [{ rule: 'no-tsup', package: 'child', reason: 'Migrating' }] },
+      },
+      ...member('libs/a'),
+      'libs/a/package.json': { name: 'child', devDependencies: { tsup: '8' } },
+    });
+    expect(runDoctor(root).results.map((r) => [r.ruleId, r.message.text])).toEqual([
+      ['no-tsup', 'root: tsup found, move to tsdown.'],
+    ]);
+  });
+  it('flags a broad glob selecting a package outside the allowed folders', () => {
+    const root = fixture(['**'], member('tools/a'));
+    expect(pnpmMembers(root)).toEqual(['tools/a']);
+    expect(runDoctor(root).results.map((r) => [r.ruleId, r.message.text])).toEqual([
+      [
+        'workspace-folders',
+        'Workspace glob "**" is outside libs/ and apps/. ' +
+          'Move published packages to libs/ and deployed ones to apps/.',
+      ],
+    ]);
+  });
   it('ignores peer dependencies and npm aliases on their own', () => {
     const root = fixture(['libs/*'], {
       ...member('libs/a'),
       'libs/a/package.json': {
-        name: 'a', peerDependencies: { tsup: '8' },
+        name: 'a',
+        peerDependencies: { tsup: '8' },
         devDependencies: { builder: 'npm:tsup@8' },
       },
     });
@@ -235,7 +324,8 @@ describe('reported drift', () => {
         ruleId: 'package-layout',
         level: 'error',
         message: {
-          text: 'a: no tests/ folder. Move the tests into tests/ ' +
+          text:
+            'a: no tests/ folder. Move the tests into tests/ ' +
             '(a package with no tests yet gets an empty tests/ with a .gitkeep).',
         },
         locations: [
