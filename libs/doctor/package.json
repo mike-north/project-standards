@@ -1,0 +1,42 @@
+{
+  "name": "@mike-north/standards-doctor",
+  "version": "0.0.0",
+  "description": "Checks a TypeScript monorepo against the shared project standards and reports drift as text or SARIF.",
+  "license": "MIT",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "standards-doctor": "./dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": "^22.18.0 || ^24.11.0 || >=26"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc -b",
+    "test": "pnpm build && pnpm test:unit",
+    "test:unit": "vitest run"
+  },
+  "dependencies": {
+    "@types/sarif": "^2.1.7",
+    "tinyglobby": "^0.2.17",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/picomatch": "^4.0.3",
+    "tsdown": "0.23.10",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2"
+  }
+}

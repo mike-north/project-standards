@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "out-tsc/spec",
+    "tsBuildInfoFile": "out-tsc/spec.tsbuildinfo",
+    "isolatedDeclarations": false,
+    "paths": { "@mike-north/standards-doctor": ["./src/index.ts"] }
+  },
+  "include": ["tests"],
+  "exclude": ["tests/fixtures"],
+  "references": [{ "path": "./tsconfig.lib.json" }]
+}
