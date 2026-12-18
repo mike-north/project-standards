@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "out-tsc/spec",
+    "tsBuildInfoFile": "out-tsc/spec.tsbuildinfo",
+    "isolatedDeclarations": false
+  },
+  "include": ["tests"],
+  "exclude": ["tests/fixtures"],
+  "references": [{ "path": "./tsconfig.lib.json" }]
+}

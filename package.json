@@ -1,0 +1,15 @@
+{
+  "name": "project-standards",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "pnpm -r run build",
+    "typecheck": "pnpm -r run typecheck",
+    "test": "pnpm -r run test",
+    "doctor": "node libs/doctor/dist/cli.js"
+  }
+}
