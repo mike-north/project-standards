@@ -1,5 +1,8 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, posix } from 'node:path';
+/** Loads and validates the workspace inputs used by the standards checks. */
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { dirname, isAbsolute, join, posix, relative, resolve } from 'node:path';
+
+import { globSync } from 'tinyglobby';
 import { parse as parseYaml } from 'yaml';
 
 /** The parts of a package.json manifest the doctor reads. */
@@ -8,109 +11,173 @@ export interface Manifest {
   readonly packageManager?: string;
   readonly dependencies?: Readonly<Record<string, string>>;
   readonly devDependencies?: Readonly<Record<string, string>>;
+  readonly optionalDependencies?: Readonly<Record<string, string>>;
   readonly standards?: StandardsConfig;
   readonly [key: string]: unknown;
 }
 
-/** The `standards` key in a monorepo's root package.json. */
+/** The standards configuration in a manifest. */
 export interface StandardsConfig {
   readonly optOuts?: readonly OptOut[];
   readonly [key: string]: unknown;
 }
 
-/** A deliberate exception to one check, for the whole repo or one package. */
+/** A deliberate exception to a check, for the whole repo or one package. */
 export interface OptOut {
-  /** The check id, such as `no-tsup`. */
   readonly rule?: string;
-  /** The package name the opt-out covers. Leave out to cover the whole repo. */
   readonly package?: string;
-  /** Why the repo opts out. Required. */
-  readonly reason?: string;
+  /** A missing, blank, or non-string reason cannot authorize an exception. */
+  readonly reason?: unknown;
 }
 
-/** One package in the workspace. */
+/** A workspace member, identified by its normalized repo-relative folder. */
 export interface WorkspacePackage {
-  /** Folder relative to the repo root, with forward slashes. */
   readonly dir: string;
   readonly manifest: Manifest;
 }
 
-/** What the doctor knows about a repo after reading its manifests. */
+/** Validated inputs and the packages selected by each positive workspace pattern. */
 export interface Workspace {
-  /** Absolute path of the repo root. */
   readonly root: string;
   readonly rootManifest: Manifest;
-  /** Whether pnpm-workspace.yaml exists at the root. */
   readonly hasPnpmWorkspace: boolean;
-  /** The `packages` globs from pnpm-workspace.yaml, as written. */
   readonly workspaceGlobs: readonly string[];
   readonly packages: readonly WorkspacePackage[];
+  readonly globPackages: Readonly<Record<string, readonly string[]>>;
 }
 
-const readJson = (file: string): Manifest => JSON.parse(readFileSync(file, 'utf8')) as Manifest;
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
 
-const isDir = (path: string): boolean => existsSync(path) && statSync(path).isDirectory();
-
-/**
- * Expands one workspace glob to package folders. Handles the shapes pnpm repos use in practice:
- * a literal folder, `folder/*` and `folder/**`.
- */
-function expandGlob(root: string, glob: string): string[] {
-  const pattern = glob.replace(/^\.\//, '').replace(/\/$/, '');
-  const recursive = pattern.endsWith('/**');
-  const shallow = pattern.endsWith('/*');
-  if (!recursive && !shallow) {
-    return existsSync(join(root, pattern, 'package.json')) ? [pattern] : [];
+/** Reject unusable shapes at the file boundary so checks never inspect fabricated defaults. */
+function readManifest(file: string): Manifest {
+  let value: unknown;
+  try {
+    value = JSON.parse(readFileSync(file, 'utf8'));
+  } catch (error) {
+    throw new Error(`${file}: ${error instanceof Error ? error.message : String(error)}`);
   }
-  const base = pattern.slice(0, pattern.lastIndexOf('/'));
-  if (!isDir(join(root, base))) return [];
-  const found: string[] = [];
-  const walk = (rel: string, deep: boolean): void => {
-    for (const entry of readdirSync(join(root, rel), { withFileTypes: true })) {
-      if (!entry.isDirectory() || entry.name === 'node_modules' || entry.name.startsWith('.')) {
-        continue;
-      }
-      const child = posix.join(rel, entry.name);
-      if (existsSync(join(root, child, 'package.json'))) found.push(child);
-      if (deep) walk(child, deep);
-    }
+  const invalid = (field: string): never => {
+    throw new Error(`${file}: invalid ${field}`);
   };
-  walk(base, recursive);
-  return found;
+  if (!isObject(value)) return invalid('manifest');
+  for (const field of ['name', 'packageManager']) {
+    if (value[field] !== undefined && typeof value[field] !== 'string') invalid(field);
+  }
+  for (const field of [
+    'dependencies',
+    'devDependencies',
+    'optionalDependencies',
+    'peerDependencies',
+  ]) {
+    const deps = value[field];
+    if (
+      deps !== undefined &&
+      (!isObject(deps) || Object.values(deps).some((v) => typeof v !== 'string'))
+    ) {
+      invalid(field);
+    }
+  }
+  if (value['standards'] !== undefined) {
+    if (!isObject(value['standards'])) return invalid('standards');
+    const optOuts = value['standards']['optOuts'];
+    if (optOuts !== undefined) {
+      if (!Array.isArray(optOuts)) return invalid('standards.optOuts');
+      for (const [index, optOut] of optOuts.entries()) {
+        if (!isObject(optOut)) return invalid(`standards.optOuts[${index}]`);
+        for (const field of ['rule', 'package']) {
+          if (optOut[field] !== undefined && typeof optOut[field] !== 'string') {
+            invalid(`standards.optOuts[${index}].${field}`);
+          }
+        }
+      }
+    }
+  }
+  return value as Manifest;
 }
 
-/** Reads the root manifest, pnpm-workspace.yaml and every workspace package's manifest. */
+/** Keep all matching within the checked repository, including normalized parent segments. */
+function normalizePattern(pattern: string): string {
+  const normalized = posix.normalize(pattern.replaceAll('\\', '/'));
+  if (isAbsolute(normalized) || /(?:^|[/{,])\.\.(?:$|[/},])/.test(normalized)) {
+    throw new Error(`pnpm-workspace.yaml: pattern outside repo: ${pattern}`);
+  }
+  return normalized;
+}
+
+/** Resolve workspace globs against supported manifest names before loading any member. */
 export function loadWorkspace(root: string): Workspace {
+  root = resolve(root);
   const rootManifestPath = join(root, 'package.json');
   if (!existsSync(rootManifestPath)) {
     throw new Error(`No package.json at ${root}. Run the doctor from a repo root.`);
   }
-  const rootManifest = readJson(rootManifestPath);
+  const rootManifest = readManifest(rootManifestPath);
   const workspaceFile = join(root, 'pnpm-workspace.yaml');
   const hasPnpmWorkspace = existsSync(workspaceFile);
-  const parsed: unknown = hasPnpmWorkspace ? parseYaml(readFileSync(workspaceFile, 'utf8')) : {};
-  const rawGlobs =
-    parsed !== null && typeof parsed === 'object' && 'packages' in parsed ? parsed.packages : [];
-  const workspaceGlobs = Array.isArray(rawGlobs)
-    ? rawGlobs.filter((g): g is string => typeof g === 'string')
-    : [];
-
-  const excluded = new Set(
-    workspaceGlobs.filter((g) => g.startsWith('!')).flatMap((g) => expandGlob(root, g.slice(1))),
-  );
-  const dirs = [
-    ...new Set(
-      workspaceGlobs.filter((g) => !g.startsWith('!')).flatMap((g) => expandGlob(root, g)),
-    ),
-  ]
-    .filter((d) => !excluded.has(d))
-    .sort();
-
+  let parsed: unknown = {};
+  if (hasPnpmWorkspace) {
+    try {
+      parsed = parseYaml(readFileSync(workspaceFile, 'utf8')) ?? {};
+    } catch (error) {
+      throw new Error(
+        `${workspaceFile}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+  if (!isObject(parsed)) throw new Error(`${workspaceFile}: invalid workspace`);
+  const rawGlobs = parsed['packages'];
+  if (
+    rawGlobs !== undefined &&
+    (!Array.isArray(rawGlobs) || rawGlobs.some((g) => typeof g !== 'string'))
+  ) {
+    throw new Error(`${workspaceFile}: invalid packages`);
+  }
+  const workspaceGlobs: string[] = rawGlobs ?? [];
+  const negatives = workspaceGlobs
+    .filter((g) => g.startsWith('!'))
+    .map((g) => normalizePattern(g.slice(1)));
+  const manifestPattern = (g: string): string =>
+    `${g === '.' ? '' : `${g}/`}{package.json,package.json5,package.yaml}`;
+  const ignore = [
+    '**/node_modules/**',
+    '**/bower_components/**',
+    ...negatives.map(manifestPattern),
+  ];
+  const globPackages: Record<string, string[]> = Object.create(null) as Record<string, string[]>;
+  const all = new Set<string>();
+  const physicalRoot = realpathSync(root);
+  for (const glob of workspaceGlobs.filter((g) => !g.startsWith('!'))) {
+    const pattern = normalizePattern(glob);
+    const files = globSync(manifestPattern(pattern), {
+      cwd: root,
+      ignore,
+      expandDirectories: false,
+    });
+    const dirs = new Set<string>();
+    for (const file of files) {
+      const dir = posix.dirname(file);
+      if (dir === '.') continue;
+      const actual = relative(physicalRoot, realpathSync(join(root, file)));
+      if (actual === '..' || actual.startsWith(`..${posix.sep}`) || isAbsolute(actual)) {
+        throw new Error(`pnpm-workspace.yaml: selected file outside repo: ${file}`);
+      }
+      if (!file.endsWith('/package.json') && !existsSync(join(root, dir, 'package.json'))) {
+        throw new Error(`Unsupported workspace manifest: ${file}`);
+      }
+      dirs.add(dir);
+      all.add(dir);
+    }
+    globPackages[glob] = [...dirs].sort();
+  }
   return {
     root,
     rootManifest,
     hasPnpmWorkspace,
     workspaceGlobs,
-    packages: dirs.map((dir) => ({ dir, manifest: readJson(join(root, dir, 'package.json')) })),
+    globPackages,
+    packages: [...all]
+      .sort()
+      .map((dir) => ({ dir, manifest: readManifest(join(root, dir, 'package.json')) })),
   };
 }

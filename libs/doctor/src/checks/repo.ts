@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 
 import type { Check, Finding } from '../check.js';
 
@@ -15,7 +15,7 @@ export const pnpmWorkspace: Check = {
           {
             message:
               'pnpm-workspace.yaml not found. Add one at the repo root listing libs/* and apps/*.',
-            file: 'pnpm-workspace.yaml',
+            file: 'package.json',
           },
         ],
 };
@@ -27,11 +27,16 @@ export const packageManager: Check = {
   level: 'error',
   run: (ws) => {
     const value = ws.rootManifest.packageManager;
-    if (typeof value === 'string' && value.startsWith('pnpm@')) return [];
+    if (
+      typeof value === 'string' &&
+      /^pnpm@\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(value)
+    )
+      return [];
     const found = typeof value === 'string' ? `is "${value}"` : 'is missing';
     return [
       {
-        message: `packageManager ${found}. Set it to pnpm@<version>, for example with \`corepack use pnpm@latest\`.`,
+        message: `packageManager ${found}. Set it to pnpm@<version>, ` +
+          'for example with `corepack use pnpm@latest`.',
         file: 'package.json',
       },
     ];
@@ -49,10 +54,20 @@ export const workspaceFolders: Check = {
   run: (ws) =>
     ws.workspaceGlobs
       .filter((glob) => !glob.startsWith('!'))
-      .filter((glob) => !allowedFolders.has(glob.replace(/^\.\//, '').split('/')[0] ?? ''))
+      .filter((glob) => {
+        const normalized = posix.normalize(glob);
+        if (normalized === '.') return false;
+        const selected = ws.globPackages[glob] ?? [];
+        if (selected.length > 0) {
+          return selected.some((dir) => !allowedFolders.has(dir.split('/')[0] ?? ''));
+        }
+        const first = normalized.split('/')[0] ?? '';
+        return !/[\*?\[\]{}()!+@]/.test(first) && !allowedFolders.has(first);
+      })
       .map(
         (glob): Finding => ({
-          message: `Workspace glob "${glob}" is outside libs/ and apps/. Move published packages to libs/ and deployed ones to apps/.`,
+          message: `Workspace glob "${glob}" is outside libs/ and apps/. ` +
+            'Move published packages to libs/ and deployed ones to apps/.',
           file: 'pnpm-workspace.yaml',
         }),
       ),

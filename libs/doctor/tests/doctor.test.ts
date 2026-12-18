@@ -12,7 +12,7 @@ type Tree = Record<string, string | object>;
 
 const roots: string[] = [];
 
-/** Writes a throwaway repo. Values ending in "/" make an empty folder; objects are written as JSON. */
+/** Writes a throwaway repo, using trailing slashes for directories and objects for JSON. */
 function repo(tree: Tree): string {
   const root = mkdtempSync(join(tmpdir(), 'doctor-'));
   roots.push(root);
@@ -105,7 +105,8 @@ describe('runDoctor', () => {
     const results = runDoctor(repo(rest)).results;
     expect(results.map((r) => r.message.text)).toEqual([
       '@r/b: no src/ folder. Move the source into src/.',
-      '@r/a: no tests/ folder. Move the tests into tests/ (a package with no tests yet gets an empty tests/ with a .gitkeep).',
+      '@r/a: no tests/ folder. Move the tests into tests/ ' +
+        '(a package with no tests yet gets an empty tests/ with a .gitkeep).',
     ]);
   });
 
@@ -175,7 +176,9 @@ describe('formatText', () => {
   it('lists each finding with its rule and file', () => {
     const { results } = runDoctor(repo({ ...clean, 'lerna.json': {} }));
     expect(formatText(results)).toBe(
-      '✖ [no-lerna] lerna.json\n    lerna.json found. Remove it; Nx runs tasks and Changesets handles versions.\n\ndoctor: 1 error(s), 0 warning(s)',
+      '✖ [no-lerna] lerna.json\n    lerna.json found. ' +
+        'Remove it; Nx runs tasks and Changesets handles versions.\n\n' +
+        'doctor: 1 error(s), 0 warning(s)',
     );
   });
 });
@@ -183,7 +186,8 @@ describe('formatText', () => {
 describe('built CLI', () => {
   const packageRoot = fileURLToPath(new URL('..', import.meta.url));
   const cli = join(packageRoot, 'dist/cli.js');
-  const run = (...args: string[]) => spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8' });
+  const run = (...args: string[]) =>
+    spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8' });
 
   it('reports clean and drifting repositories with distinct exit codes', () => {
     expect(run(repo(clean)).status).toBe(0);
@@ -194,7 +198,11 @@ describe('built CLI', () => {
     const bad = run('--unknown');
     expect(bad.status).toBe(2);
     expect(bad.stderr.trim().split('\n')).toHaveLength(1);
-    const unwritable = run(repo(clean), '--sarif', join(tmpdir(), 'missing-doctor-dir', 'out.sarif'));
+    const unwritable = run(
+      repo(clean),
+      '--sarif',
+      join(tmpdir(), 'missing-doctor-dir', 'out.sarif'),
+    );
     expect(unwritable.status).toBe(2);
     expect(unwritable.stderr.trim().split('\n')).toHaveLength(1);
   });
@@ -208,7 +216,12 @@ describe('built CLI', () => {
 
   it('builds every entry named by the package manifest', () => {
     const manifest = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8'));
-    for (const path of [manifest.bin['standards-doctor'], manifest.exports['.'].types, manifest.exports['.'].default, manifest.exports['./package.json']]) {
+    for (const path of [
+      manifest.bin['standards-doctor'],
+      manifest.exports['.'].types,
+      manifest.exports['.'].default,
+      manifest.exports['./package.json'],
+    ]) {
       expect(() => readFileSync(join(packageRoot, path))).not.toThrow();
     }
     expect(readFileSync(cli, 'utf8').startsWith('#!/usr/bin/env node\n')).toBe(true);

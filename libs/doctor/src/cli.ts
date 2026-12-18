@@ -18,7 +18,9 @@ function main(): number {
   try {
     return run();
   } catch (error) {
-    console.error(`doctor: ${error instanceof Error ? error.message.replace(/\s*\n\s*/g, ' ') : String(error)}`);
+    console.error(
+      `doctor: ${error instanceof Error ? error.message.replace(/\s*\n\s*/g, ' ') : String(error)}`,
+    );
     return 2;
   }
 }

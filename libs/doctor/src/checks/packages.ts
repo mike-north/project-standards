@@ -12,7 +12,15 @@ const forPackage = (pkg: WorkspacePackage, message: string, file?: string): Find
   ...(pkg.manifest.name === undefined ? {} : { packageName: pkg.manifest.name }),
 });
 
-const tsupConfigs = ['tsup.config.ts', 'tsup.config.mts', 'tsup.config.cts', 'tsup.config.js', 'tsup.config.mjs', 'tsup.config.cjs', 'tsup.config.json'];
+const tsupConfigs = [
+  'tsup.config.ts',
+  'tsup.config.mts',
+  'tsup.config.cts',
+  'tsup.config.js',
+  'tsup.config.mjs',
+  'tsup.config.cjs',
+  'tsup.config.json',
+];
 
 /** tsdown, not tsup, builds packages. */
 export const noTsup: Check = {
@@ -21,16 +29,20 @@ export const noTsup: Check = {
   level: 'error',
   run: (ws) => {
     const findings: Finding[] = [];
-    const rootDeps = { ...ws.rootManifest.dependencies, ...ws.rootManifest.devDependencies };
-    if ('tsup' in rootDeps) {
-      findings.push({ message: 'tsup found in the root package.json, move to tsdown.', file: 'package.json' });
-    }
-    for (const pkg of ws.packages) {
-      const deps = { ...pkg.manifest.dependencies, ...pkg.manifest.devDependencies };
-      if ('tsup' in deps) findings.push(forPackage(pkg, 'tsup found, move to tsdown.'));
+    for (const pkg of [{ dir: '.', manifest: ws.rootManifest }, ...ws.packages]) {
+      const deps = {
+        ...pkg.manifest.dependencies,
+        ...pkg.manifest.devDependencies,
+        ...pkg.manifest.optionalDependencies,
+      };
+      if ('tsup' in deps || 'tsup' in pkg.manifest) {
+        findings.push(forPackage(pkg, 'tsup found, move to tsdown.'));
+      }
       for (const config of tsupConfigs) {
         if (existsSync(join(ws.root, pkg.dir, config))) {
-          findings.push(forPackage(pkg, `${config} found, move to tsdown.`, posix.join(pkg.dir, config)));
+          findings.push(
+            forPackage(pkg, `${config} found, move to tsdown.`, posix.join(pkg.dir, config)),
+          );
         }
       }
     }
@@ -54,7 +66,8 @@ export const packageLayout: Check = {
             pkg,
             sub === 'src'
               ? 'no src/ folder. Move the source into src/.'
-              : 'no tests/ folder. Move the tests into tests/ (a package with no tests yet gets an empty tests/ with a .gitkeep).',
+              : 'no tests/ folder. Move the tests into tests/ ' +
+                '(a package with no tests yet gets an empty tests/ with a .gitkeep).',
           ),
         ),
     ),
@@ -69,7 +82,9 @@ export const optOutReason: Check = {
     (ws.rootManifest.standards?.optOuts ?? [])
       .filter((o) => typeof o.reason !== 'string' || o.reason.trim() === '')
       .map((o) => ({
-        message: `Opt-out of "${o.rule ?? '(no rule)'}"${o.package === undefined ? '' : ` for ${o.package}`} has no reason. Add a reason saying why the repo opts out.`,
+        message: `Opt-out of "${o.rule ?? '(no rule)'}"` +
+          `${o.package === undefined ? '' : ` for ${o.package}`} has no reason. ` +
+          'Add a reason saying why the repo opts out.',
         file: 'package.json',
       })),
 };

@@ -38,7 +38,12 @@ const toResult = (check: Check, finding: Finding): Result => ({
   message: { text: finding.message },
   locations: [
     {
-      physicalLocation: { artifactLocation: { uri: finding.file, uriBaseId: '%SRCROOT%' } },
+      physicalLocation: {
+        artifactLocation: {
+          uri: finding.file.split('/').map(encodeURIComponent).join('/'),
+          uriBaseId: '%SRCROOT%',
+        },
+      },
     },
   ],
 });
@@ -62,7 +67,13 @@ export function runChecks(workspace: Workspace, options: DoctorOptions = {}): Do
   const log: Log = {
     version: '2.1.0',
     $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
-    runs: [{ tool: { driver: { name: toolName, rules: checks.map(toRule) } }, results }],
+    runs: [
+      {
+        tool: { driver: { name: toolName, rules: checks.map(toRule) } },
+        results,
+        originalUriBaseIds: { '%SRCROOT%': { description: { text: 'Root of the checked repo.' } } },
+      },
+    ],
   };
   return { results, log, failed: results.some((r) => r.level === 'error') };
 }
@@ -72,12 +83,13 @@ export function runDoctor(rootDir: string, options: DoctorOptions = {}): DoctorR
   return runChecks(loadWorkspace(resolve(rootDir)), options);
 }
 
-/** Renders results as human-readable text. The text is built from the SARIF results, so the two can't drift. */
+/** Renders text from SARIF results so the two representations cannot drift. */
 export function formatText(results: readonly Result[]): string {
   if (results.length === 0) return 'doctor: no drift found';
   const lines = results.map((r) => {
     const mark = r.level === 'error' ? '✖' : '⚠';
-    const file = r.locations?.[0]?.physicalLocation?.artifactLocation?.uri ?? '';
+    const uri = r.locations?.[0]?.physicalLocation?.artifactLocation?.uri ?? '';
+    const file = uri.split('/').map(decodeURIComponent).join('/');
     return `${mark} [${r.ruleId ?? 'unknown'}] ${file}\n    ${r.message.text ?? ''}`;
   });
   const errors = results.filter((r) => r.level === 'error').length;
