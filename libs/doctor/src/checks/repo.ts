@@ -1,3 +1,4 @@
+/** Checks standards that apply to the root manifest and workspace configuration. */
 import { existsSync } from 'node:fs';
 import { join, posix } from 'node:path';
 
@@ -21,6 +22,9 @@ export const pnpmWorkspace: Check = {
         ],
 };
 
+/** A pin uses SemVer identifiers, including the build metadata used by Corepack. */
+const pnpmPin = /^pnpm@(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+
 /** The root manifest pins pnpm as the package manager. */
 export const packageManager: Check = {
   id: 'package-manager',
@@ -28,11 +32,9 @@ export const packageManager: Check = {
   level: 'error',
   run: (ws) => {
     const value = ws.rootManifest.packageManager;
-    if (
-      typeof value === 'string' &&
-      /^pnpm@\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(value)
-    )
-      return [];
+    const pin = typeof value === 'string' ? pnpmPin.exec(value) : null;
+    // SemVer disallows leading zeroes in numeric prerelease identifiers.
+    if (pin && !pin[4]?.split('.').some((identifier) => /^0\d+$/.test(identifier))) return [];
     const found = typeof value === 'string' ? `is "${value}"` : 'is missing';
     return [
       {
@@ -60,7 +62,10 @@ export const workspaceFolders: Check = {
         if (normalized === '.' || normalized === './') return false;
         const selected = ws.globPackages[glob] ?? [];
         if (selected.length > 0) {
-          return selected.some((dir) => !allowedFolders.has(dir.split('/')[0] ?? ''));
+          return selected.some((dir) => {
+            const [folder, member] = dir.split('/');
+            return member === undefined || !allowedFolders.has(folder ?? '');
+          });
         }
         const first = normalized.split('/')[0] ?? '';
         return !/[\*?\[\]{}()!+@]/.test(first) && !allowedFolders.has(first);

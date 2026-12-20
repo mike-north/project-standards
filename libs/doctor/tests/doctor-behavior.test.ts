@@ -213,7 +213,9 @@ describe('input validation', () => {
 });
 
 describe('reported drift', () => {
-  it.each(['pnpm@', 'pnpm@1', 'pnpm@1.2', 'pnpm@1.2.3 junk'])('rejects %s', (pin) => {
+  it.each([
+    'pnpm@', 'pnpm@1', 'pnpm@1.2', 'pnpm@1.2.3 junk', 'pnpm@01.2.3', 'pnpm@1.2.3-01', 'pnpm@1.2.3-rc..1',
+  ])('rejects %s', (pin) => {
     const root = fixture([], { 'package.json': { packageManager: pin } });
     expect(runDoctor(root).results.map((r) => r.ruleId)).toContain('package-manager');
   });
@@ -282,6 +284,11 @@ describe('reported drift', () => {
           'Move published packages to libs/ and deployed ones to apps/.',
       ],
     ]);
+  });
+  it('flags a package at the container folder itself', () => {
+    const root = fixture(['libs/**'], member('libs'));
+    expect(pnpmMembers(root)).toEqual(['libs']);
+    expect(runDoctor(root).results.map((r) => r.ruleId)).toEqual(['workspace-folders']);
   });
   it('ignores peer dependencies and npm aliases on their own', () => {
     const root = fixture(['libs/*'], {
