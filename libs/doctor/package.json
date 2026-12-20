@@ -4,7 +4,6 @@
   "description": "Checks a TypeScript monorepo against the shared project standards and reports drift as text or SARIF.",
   "license": "MIT",
   "type": "module",
-  "private": true,
   "bin": {
     "standards-doctor": "./dist/cli.js"
   },
@@ -38,5 +37,14 @@
     "tsdown": "0.23.10",
     "typescript": "7.1.2",
     "vitest": "5.1.2"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mike-north/project-standards.git",
+    "directory": "libs/doctor"
+  },
+  "author": "Mike North",
+  "publishConfig": {
+    "access": "public"
   }
 }

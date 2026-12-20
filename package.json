@@ -10,6 +10,11 @@
     "build": "pnpm -r run build",
     "typecheck": "pnpm -r run typecheck",
     "test": "pnpm -r run test",
-    "doctor": "node libs/doctor/dist/cli.js"
+    "doctor": "node libs/doctor/dist/cli.js",
+    "release": "pnpm run build && changeset publish",
+    "changeset": "changeset"
+  },
+  "devDependencies": {
+    "@changesets/cli": "^3.2.0"
   }
 }
