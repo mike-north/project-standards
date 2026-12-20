@@ -1,6 +1,4 @@
 /** Runs standards checks and translates their findings into report formats. */
-import { resolve } from 'node:path';
-
 import type { Log, ReportingDescriptor, Result } from 'sarif';
 
 import type { Check, Finding } from './check.js';
@@ -71,17 +69,33 @@ const toRule = (check: Check): ReportingDescriptor => ({
   defaultConfiguration: { level: check.level },
 });
 
-/** Convert findings and their rule definitions into a portable SARIF log. */
+/** Convert findings and their uniquely identified rules into a portable SARIF log. */
 export function serializeSarif(
   findings: readonly DoctorFinding[],
   checks: readonly Check[] = defaultChecks,
 ): Log {
+  return createLog(findings, describeRules(checks));
+}
+
+/** Rule IDs identify a single definition in SARIF and a single check for opt-outs. */
+function describeRules(checks: readonly Check[]): ReportingDescriptor[] {
+  const ids = new Set<string>();
+  return checks.map((check) => {
+    if (check.id.trim() === '') throw new Error('Check ID must not be blank');
+    if (ids.has(check.id)) throw new Error(`Duplicate check ID: ${check.id}`);
+    ids.add(check.id);
+    return toRule(check);
+  });
+}
+
+/** Assemble a single scan using the validated rule definitions. */
+function createLog(findings: readonly DoctorFinding[], rules: ReportingDescriptor[]): Log {
   return {
     version: '2.1.0',
     $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
     runs: [
       {
-        tool: { driver: { name: toolName, rules: checks.map(toRule) } },
+        tool: { driver: { name: toolName, rules } },
         results: findings.map(toResult),
         originalUriBaseIds: { '%SRCROOT%': { description: { text: 'Root of the checked repo.' } } },
       },
@@ -92,6 +106,7 @@ export function serializeSarif(
 /** Runs the checks against an already loaded workspace. */
 export function runChecks(workspace: Workspace, options: DoctorOptions = {}): DoctorReport {
   const checks = options.checks ?? defaultChecks;
+  const rules = describeRules(checks);
   const optOuts = workspace.rootManifest.standards?.optOuts ?? [];
   const findings = checks.flatMap((check) =>
     check
@@ -105,7 +120,7 @@ export function runChecks(workspace: Workspace, options: DoctorOptions = {}): Do
         ...(finding.packageName === undefined ? {} : { packageName: finding.packageName }),
       })),
   );
-  const log = serializeSarif(findings, checks);
+  const log = createLog(findings, rules);
   const results = log.runs[0]?.results ?? [];
   return {
     findings,
@@ -115,9 +130,18 @@ export function runChecks(workspace: Workspace, options: DoctorOptions = {}): Do
   };
 }
 
-/** Checks the monorepo at `rootDir` against the standards. */
+/** Checks the monorepo at an absolute root, independent of the working directory. */
 export function runDoctor(rootDir: string, options: DoctorOptions = {}): DoctorReport {
-  return runChecks(loadWorkspace(resolve(rootDir)), options);
+  return runChecks(loadWorkspace(rootDir), options);
+}
+
+/** Preserve visible text while keeping embedded controls from changing report layout. */
+export function escapeReportField(value: string): string {
+  return value.replace(/[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu, (char) =>
+    char === '\n' || char === '\r' || char === '\t'
+      ? JSON.stringify(char).slice(1, -1)
+      : `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  );
 }
 
 /** Renders text from SARIF results so the two representations cannot drift. */
@@ -127,7 +151,7 @@ export function formatText(results: readonly Result[]): string {
     const mark = r.level === 'error' ? '✖' : '⚠';
     const uri = r.locations?.[0]?.physicalLocation?.artifactLocation?.uri ?? '';
     const file = uri.split('/').map(decodeURIComponent).join('/');
-    return `${mark} [${r.ruleId ?? 'unknown'}] ${file}\n    ${r.message.text ?? ''}`;
+    return `${mark} [${escapeReportField(r.ruleId ?? 'unknown')}] ${escapeReportField(file)}\n    ${escapeReportField(r.message.text ?? '')}`;
   });
   const errors = results.filter((r) => r.level === 'error').length;
   const warnings = results.length - errors;

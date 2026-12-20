@@ -1,9 +1,10 @@
+/** Defines the shared rule inventory and report order. */
 import type { Check } from '../check.js';
 import { noTsup, optOutReason, packageLayout } from './packages.js';
 import { noLerna, packageManager, pnpmWorkspace, workspaceFolders } from './repo.js';
 
-/** Every check the doctor runs, in report order. */
-export const checks: readonly Check[] = [
+/** Freeze both levels so a consumer cannot change the defaults for subsequent runs. */
+export const checks: readonly Check[] = Object.freeze([
   pnpmWorkspace,
   packageManager,
   workspaceFolders,
@@ -11,4 +12,4 @@ export const checks: readonly Check[] = [
   noTsup,
   packageLayout,
   optOutReason,
-];
+].map((check) => Object.freeze(check)));
