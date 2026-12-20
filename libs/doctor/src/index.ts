@@ -5,8 +5,8 @@
  */
 export type { Check, Finding } from './check.js';
 export { checks } from './checks/index.js';
-export { formatText, runChecks, runDoctor } from './doctor.js';
-export type { DoctorOptions, DoctorReport } from './doctor.js';
+export { formatText, runChecks, runDoctor, serializeSarif } from './doctor.js';
+export type { DoctorFinding, DoctorOptions, DoctorReport } from './doctor.js';
 export { loadWorkspace } from './workspace.js';
 export type {
   Manifest,
