@@ -102,15 +102,17 @@ function readManifest(file: string): Manifest {
 
 /** Keep all matching within the checked repository, including normalized parent segments. */
 function normalizePattern(pattern: string): string {
-  const normalized = posix.normalize(pattern).replace(/\/$/, '') || '.';
+  const normalized = posix.normalize(pattern);
   if (isAbsolute(normalized) || /(?:^|[/{,])\.\.(?:$|[/},])/.test(normalized)) {
     throw new Error(`pnpm-workspace.yaml: pattern outside repo: ${pattern}`);
   }
-  return normalized;
+  return normalized.replace(/\/$/, '') || '.';
 }
 
 /** Resolve workspace globs against supported manifest names before loading any member. */
 export function loadWorkspace(root: string): Workspace {
+  // Only CLI adapters resolve relative inputs against a working directory.
+  if (!isAbsolute(root)) throw new Error('Expected an absolute repository root');
   root = resolve(root);
   const rootManifestPath = join(root, 'package.json');
   if (!existsSync(rootManifestPath)) {

@@ -194,16 +194,35 @@ describe('built CLI', () => {
     expect(run(repo({ ...clean, 'lerna.json': {} })).status).toBe(1);
   });
 
+  it('checks the working directory by default and resolves explicit paths against it', () => {
+    const root = repo({ ...clean, '.git/': '', 'lerna.json': {} });
+    const fromMember = (...args: string[]) => spawnSync(process.execPath, [cli, ...args], {
+      cwd: join(root, 'libs/a'), encoding: 'utf8',
+    });
+    expect(fromMember('.').stdout).toContain('✖ [pnpm-workspace] package.json');
+    expect(fromMember().stdout).toBe(fromMember('.').stdout);
+    const result = fromMember('../..');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toBe('');
+    expect(result.stdout).toBe(
+      '✖ [no-lerna] lerna.json\n    lerna.json found. ' +
+      'Remove it; Nx runs tasks and Changesets handles versions.\n\n' +
+      'doctor: 1 error(s), 0 warning(s)\n',
+    );
+  });
+
   it('reports bad usage and unwritable SARIF as operational errors', () => {
     const bad = run('--unknown');
     expect(bad.status).toBe(2);
     expect(bad.stderr.trim().split('\n')).toHaveLength(1);
+    expect(run('').status).toBe(2);
     const unwritable = run(
       repo(clean),
       '--sarif',
       join(tmpdir(), 'missing-doctor-dir', 'out.sarif'),
     );
     expect(unwritable.status).toBe(2);
+    expect(unwritable.stdout).toBe('');
     expect(unwritable.stderr.trim().split('\n')).toHaveLength(1);
   });
 

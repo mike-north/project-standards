@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { afterEach, describe, expect, it } from 'vitest';
@@ -150,8 +150,11 @@ describe('workspace discovery', () => {
     const expandedOutside = fixture(['{../outside,libs}/*']);
     expect(() => loadWorkspace(expandedOutside)).toThrow();
   });
-  it('resolves the root to an absolute path', () => {
-    expect(isAbsolute(loadWorkspace('.').root)).toBe(true);
+  it('requires an explicit absolute root', () => {
+    expect(() => loadWorkspace('.')).toThrow('Expected an absolute repository root');
+  });
+  it.each(['/', '!/'])('rejects the filesystem root pattern %s', (pattern) => {
+    expect(() => loadWorkspace(fixture([pattern]))).toThrow(`pattern outside repo: ${pattern.replace(/^!/, '')}`);
   });
 });
 
