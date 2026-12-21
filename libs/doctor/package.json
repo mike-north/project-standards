@@ -1,6 +1,6 @@
 {
   "name": "@mike-north/standards-doctor",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Checks a TypeScript monorepo against the shared project standards and reports drift as text or SARIF.",
   "license": "MIT",
   "type": "module",
